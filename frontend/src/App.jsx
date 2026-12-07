@@ -4,11 +4,11 @@ import Navbar from './components/Navbar';
 import TicketItem from './components/TicketItem';
 import TicketForm from './components/TicketForm';
 import SecurityTests from './components/SecurityTests';
-import { 
-  AlertCircle, 
-  CheckCircle2, 
-  Layers, 
-  CheckCheck, 
+import {
+  AlertCircle,
+  CheckCircle2,
+  Layers,
+  CheckCheck,
   RefreshCw,
   PlusCircle,
   Filter
@@ -51,7 +51,6 @@ export default function App() {
       });
 
       if (res.status === 401) {
-        // Token wygasł lub jest nieprawidłowy
         handleLogout();
         showToast('error', 'Sesja wygasła. Zaloguj się ponownie.');
         return;
@@ -115,11 +114,73 @@ export default function App() {
       }
 
       showToast('success', `Status zgłoszenia #${ticketId} został zaktualizowany na '${newStatus}'.`);
-      // Zaktualizuj stan lokalny
       setTickets(prev => prev.map(t => t.id === ticketId ? data : t));
     } catch (err) {
       console.error(err);
       showToast('error', err.message || 'Nie udało się zaktualizować statusu.');
+    }
+  };
+
+  const handleCloseTicket = async (ticketId) => {
+    try {
+      const res = await fetch(`/api/tickets/${ticketId}/close`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.detail || `Błąd zamykania zgłoszenia: kod ${res.status}`);
+      }
+
+      showToast('success', `Zgłoszenie #${ticketId} zostało pomyślnie zamknięte.`);
+      setTickets(prev => prev.map(t => t.id === ticketId ? data : t));
+    } catch (err) {
+      console.error(err);
+      showToast('error', err.message || 'Nie udało się zamknąć zgłoszenia.');
+    }
+  };
+
+  const handleAddComment = async (ticketId, content) => {
+    try {
+      const res = await fetch(`/api/tickets/${ticketId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ content })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        let errorMsg = `Błąd dodawania komentarza: kod ${res.status}`;
+        if (typeof data.detail === 'string') {
+          errorMsg = data.detail;
+        } else if (Array.isArray(data.detail)) {
+          errorMsg = data.detail.map(d => d.msg).join(', ');
+        }
+        showToast('error', errorMsg);
+        return { ok: false, error: errorMsg };
+      }
+
+      setTickets(prev =>
+        prev.map(t =>
+          t.id === ticketId
+            ? { ...t, comments: [...(t.comments || []), data] }
+            : t
+        )
+      );
+      showToast('success', `Dodano komentarz do zgłoszenia #${ticketId}.`);
+      return { ok: true, comment: data };
+    } catch (err) {
+      const msg = err.message || 'Nie udało się połączyć z serwerem.';
+      showToast('error', msg);
+      return { ok: false, error: msg };
     }
   };
 
@@ -177,7 +238,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900">
-      <Navbar 
+      <Navbar
         currentUser={currentUser}
         onLogout={handleLogout}
         activeTab={activeTab}
@@ -190,8 +251,8 @@ export default function App() {
       {toast && (
         <div className="fixed top-20 right-4 z-50 max-w-sm w-full animate-fadeIn">
           <div className={`p-4 rounded-2xl shadow-lg border flex items-start gap-3 ${
-            toast.type === 'success' 
-              ? 'bg-emerald-500 text-white border-emerald-600' 
+            toast.type === 'success'
+              ? 'bg-emerald-500 text-white border-emerald-600'
               : 'bg-rose-500 text-white border-rose-600'
           }`}>
             {toast.type === 'success' ? (
@@ -217,16 +278,16 @@ export default function App() {
         {/* Widok: NOWE ZGŁOSZENIE */}
         {activeTab === 'new' && (
           <div className="max-w-2xl mx-auto">
-            <TicketForm 
-              token={token} 
-              onTicketCreated={handleTicketCreated} 
+            <TicketForm
+              token={token}
+              onTicketCreated={handleTicketCreated}
             />
           </div>
         )}
 
         {/* Widok: TESTY BEZPIECZEŃSTWA */}
         {activeTab === 'security' && (
-          <SecurityTests 
+          <SecurityTests
             token={token}
             currentUser={currentUser}
             tickets={tickets}
@@ -286,7 +347,7 @@ export default function App() {
                 <CheckCheck className="w-12 h-12 mx-auto mb-3 text-slate-300" />
                 <p className="text-base font-semibold text-slate-700">Brak zgłoszeń do wyświetlenia</p>
                 <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                  {activeTab === 'my' 
+                  {activeTab === 'my'
                     ? 'Nie zarejestrowałeś jeszcze żadnego zgłoszenia usterki. Kliknij przycisk powyżej, aby zgłosić usterkę.'
                     : 'Brak zarejestrowanych usterek dla wybranych kryteriów filtrowania.'}
                 </p>
@@ -299,8 +360,9 @@ export default function App() {
                     ticket={ticket}
                     currentUser={currentUser}
                     onUpdateStatus={handleUpdateStatus}
+                    onCloseTicket={handleCloseTicket}
+                    onAddComment={handleAddComment}
                     onDeleteTicket={handleDeleteTicket}
-                    token={token}
                   />
                 ))}
               </div>
