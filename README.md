@@ -29,14 +29,19 @@ Uczeń siada przy stanowisku nr 12 w sali 204 i zauważa uszkodzony kabel HDMI. 
    * Widok „Wszystkie zgłoszenia” z filtrowaniem po salach.
    * Widok „Moje zgłoszenia” – uczeń widzi wyłącznie usterki zgłoszone przez siebie.
 
-4. **Zarządzanie usterkami i anulowanie (IDOR Protection):**
+4. **Zarządzanie usterkami, zamykanie i anulowanie (IDOR Protection):**
    * Uczeń może anulować wyłącznie własne zgłoszenie i tylko wtedy, gdy ma ono status *Nowe*. Próba manipulacji cudzym zgłoszeniem jest blokowana kodem `403 Forbidden`.
+   * Zarówno autor zgłoszenia, jak i opiekun pracowni może **zamknąć zgłoszenie** (`PATCH /api/tickets/{id}/close`), nadając mu status *Zamknięte* wraz ze znacznikiem czasu zamknięcia.
    * Uczeń może usunąć wyłącznie własne zgłoszenie.
 
-5. **Panel opiekuna pracowni (Administrator / RBAC):**  
-   Opiekun posiada pełne uprawnienia do zmiany statusu zgłoszeń (*Nowe*, *W trakcie*, *Naprawione*, *Anulowane*), ustalania priorytetu (*Niski*, *Normalny*, *Wysoki*) oraz usuwania wpisów.
+5. **Komentowanie zgłoszeń i reguła działania (Etap IV):**
+   * Zalogowany autor zgłoszenia oraz opiekun pracowni mogą dodawać komentarze w wątku usterki (`POST /api/tickets/{id}/comments`).
+   * **Reguła serwerowa:** Do zamkniętego (lub anulowanego) zgłoszenia nie można dodać komentarza – serwer odrzuca żądanie kodem `400 Bad Request` z czytelnym uzasadnieniem i zachowuje dotychczasowe dane bez zmian.
 
-6. **Interaktywny panel weryfikacji cyberbezpieczeństwa (Security Showcase):**
+6. **Panel opiekuna pracowni (Administrator / RBAC):**  
+   Opiekun posiada pełne uprawnienia do zmiany statusu zgłoszeń (*Nowe*, *W trakcie*, *Naprawione*, *Zamknięte*, *Anulowane*), ustalania priorytetu (*Niski*, *Normalny*, *Wysoki*) oraz usuwania wpisów.
+
+7. **Interaktywny panel weryfikacji cyberbezpieczeństwa (Security Showcase):**
    * Wbudowana w interfejs karta pozwalająca na żywo przetestować i zaprezentować mechanizmy obronne: IDOR, walidację Pydantic, escaping XSS, blokadę ról RBAC oraz strukturę bazy danych.
 
 ---
@@ -67,6 +72,7 @@ Aplikacja implementuje komplet mechanizmów obronnych odpowiadających wymaganio
 | **4** | **Eskalacja uprawnień / Akcje administratora przez ucznia (Bypass RBAC)** | Zwykły uczeń wysyła żądanie `PATCH /api/tickets/15/status`, zmieniając status na „Naprawione” (`resolved`). | **Ochrona ról (Role-Based Access Control):** Endpointy administracyjne chronione są weryfikacją `current_user.role == "admin"`. | Wysłanie zapytania z tokenem ucznia. **Wynik:** Odpowiedź serwera `403 Forbidden`, brak zmiany stanu danych. Test `test_rbac_admin_protection` zaliczony. |
 | **5** | **Przechowywanie haseł otwartym tekstem (Plaintext Passwords)** | Włamanie do bazy danych lub nieuprawniony odczyt tabeli użytkowników. | **Haszowanie haseł algorytmem bcrypt:** Przed zapisem hasło jest haszowane z 12 rundami soli (`bcrypt.gensalt(12)`). W bazie nie ma ani jednego hasła jawnego. | Weryfikacja zawartości tabeli `users` w SQLite. **Wynik:** Wszystkie hasła zapisane jako hashe `$2b$12$...`. Test `test_database_plain_passwords_check` zaliczony. |
 | **6** | **Dostęp niezalogowanych użytkowników do danych (Brak autoryzacji)** | Próba odczytania listy zgłoszeń `GET /api/tickets` bez nagłówka Authorization. | **Wymóg tokenu JWT (Bearer Token):** Każdy chroniony endpoint odrzuca żądanie bez podpisanego tokenu. | Wysłanie żądania GET bez tokenu. **Wynik:** Serwer zwraca kod `401 Unauthorized`. Test `test_unauthenticated_access_blocked` zaliczony. |
+| **7** | **Komentowanie zamkniętego zgłoszenia (Reguła Etapu IV)** | Próba wysłania `POST /api/tickets/{id}/comments` dla zgłoszenia o statusie `closed` lub `cancelled`, lub przez nieuprawnionego ucznia. | **Walidacja reguły biznesowej i uprawnień na serwerze:** Serwer sprawdza właściciela/rolę (`403`) oraz blokuje zapis komentarza dla zamkniętych zgłoszeń (`400 Bad Request`). | Próba dodania komentarza do zamkniętego zgłoszenia. **Wynik:** Serwer odrzuca żądanie z konkretnym komunikatem, dotychczasowe komentarze i status pozostają bez zmian. |
 
 ---
 
