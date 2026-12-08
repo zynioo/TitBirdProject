@@ -17,10 +17,10 @@ Uczeń siada przy stanowisku nr 12 w sali 204 i zauważa uszkodzony kabel HDMI. 
 ## 2. Główne funkcje aplikacji
 
 1. **Uwierzytelnianie i autoryzacja:**
-   * Rejestracja nowego użytkownika z wyborem roli (`student` / `admin`).
-   * Bezpieczne logowanie z walidacją poświadczeń i generowaniem tokenu **JWT**.
-   * Przycisk wylogowania i czyszczenie tokenu z pamięci przeglądarki.
-   * **Blokada dostępu:** niezalogowany użytkownik nie ma wglądu w zgłoszenia ani formularze (zarówno na poziomie React Router / stanu, jak i API).
+   * Publiczna rejestracja nowego ucznia (`student`) z walidacją siły hasła (min. 8 znaków, litera i cyfra) oraz blokadą rejestracji kont administratora.
+   * Bezpieczne logowanie z walidacją poświadczeń, ochroną przed brute-force (rate limiting `429`) i generowaniem tokenu **JWT**.
+   * Wylogowanie unieważniające token JWT po stronie serwera (`POST /api/auth/logout`) oraz czyszczące pamięć przeglądarki.
+   * **Blokada dostępu:** niezalogowany użytkownik nie ma wglądu w zgłoszenia ani formularze (zarówno na poziomie UI, jak i API).
 
 2. **Tworzenie zgłoszenia:**  
    Zalogowany uczeń dodaje nowe zgłoszenie usterki, wskazując salę, numer stanowiska (1–32), kategorię usterki (*Monitor*, *Mysz/Klawiatura*, *PC/Stacja*, *Sieć*, *Okablowanie*, *Inne*) oraz opis problemu.
@@ -61,6 +61,8 @@ Uczeń siada przy stanowisku nr 12 w sali 204 i zauważa uszkodzony kabel HDMI. 
 ---
 
 ## 4. Zagrożenia i cyberbezpieczeństwo
+
+Pełny audyt bezpieczeństwa wszystkich obszarów (A–E), uzasadnienie architektoniczne oraz wykaz zweryfikowanych zabezpieczeń znajduje się w pliku [SECURITY.md](./SECURITY.md).
 
 Aplikacja implementuje komplet mechanizmów obronnych odpowiadających wymaganiom z wytycznych projektowych:
 
