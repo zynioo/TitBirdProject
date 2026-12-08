@@ -1,15 +1,24 @@
 import React, { useState } from 'react';
-import { 
-  ShieldCheck, 
-  ShieldAlert, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Play, 
-  Lock, 
-  Code2, 
+import {
+  ShieldCheck,
+  ShieldAlert,
+  AlertTriangle,
+  Play,
+  Lock,
+  Code2,
   Database,
-  RefreshCw
+  RefreshCw,
+  UserX,
+  KeyRound
 } from 'lucide-react';
+
+async function safeParseJson(res) {
+  try {
+    return await res.json();
+  } catch {
+    return { detail: `Odpowiedź serwera (kod ${res.status})` };
+  }
+}
 
 export default function SecurityTests({ token, currentUser, tickets }) {
   const [results, setResults] = useState({});
@@ -19,9 +28,7 @@ export default function SecurityTests({ token, currentUser, tickets }) {
   const runIdorTest = async () => {
     setLoading(prev => ({ ...prev, idor: true }));
     try {
-      // Znajdź zgłoszenie, które NIE należy do current_user
       const otherTicket = tickets.find(t => t.owner_id !== currentUser?.id) || { id: 9999 };
-      
       const res = await fetch(`/api/tickets/${otherTicket.id}/status`, {
         method: 'PATCH',
         headers: {
@@ -31,17 +38,19 @@ export default function SecurityTests({ token, currentUser, tickets }) {
         body: JSON.stringify({ status: 'cancelled' })
       });
 
-      const body = await res.json();
+      const body = await safeParseJson(res);
+      const isAdmin = currentUser?.role === 'admin';
       setResults(prev => ({
         ...prev,
         idor: {
           status: res.status,
-          ok: res.status === 403,
-          url: `PATCH /api/tickets/${otherTicket.id}/status`,
+          ok: isAdmin ? res.status === 200 : res.status === 403,
           response: body,
-          explanation: res.status === 403 
-            ? 'Sukces testu: Serwer zablokował próbę nieuprawnionej modyfikacji cudzego rekordu (403 Forbidden).'
-            : `Nieoczekiwany status: ${res.status}`
+          explanation: isAdmin
+            ? 'Zalogowano jako Administrator – opiekun pracowni ma uprawnienia do zarządzania zgłoszeniami.'
+            : res.status === 403
+              ? 'Sukces testu: Serwer zablokował próbę nieuprawnionej modyfikacji cudzego rekordu (403 Forbidden).'
+              : `Nieoczekiwany status: ${res.status}`
         }
       }));
     } catch (err) {
@@ -58,7 +67,6 @@ export default function SecurityTests({ token, currentUser, tickets }) {
   const runValidationTest = async () => {
     setLoading(prev => ({ ...prev, val: true }));
     try {
-      // Wyślij błędne dane: stanowisko #999 i zbyt krótki opis (2 znaki)
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: {
@@ -66,23 +74,22 @@ export default function SecurityTests({ token, currentUser, tickets }) {
           'Authorization': `Bearer ${token}`
         },
         body: JSON.stringify({
-          room: 'Sala 204',
-          workstation_number: 999, // Błąd: dopuszczalne 1-32
+          room: 'FałszywaSala',
+          workstation_number: 999,
           category: 'Monitor',
-          description: 'ab' // Błąd: min 5 znaków
+          description: '   '
         })
       });
 
-      const body = await res.json();
+      const body = await safeParseJson(res);
       setResults(prev => ({
         ...prev,
         val: {
           status: res.status,
           ok: res.status === 422,
-          url: 'POST /api/tickets (workstation=999, desc="ab")',
           response: body,
           explanation: res.status === 422
-            ? 'Sukces testu: Walidator Pydantic odrzucił niepoprawne dane (422 Unprocessable Entity).'
+            ? 'Sukces testu: Walidator Pydantic odrzucił niepoprawną salę, stanowisko #999 oraz pusty opis (422 Unprocessable Entity).'
             : `Nieoczekiwany status: ${res.status}`
         }
       }));
@@ -115,16 +122,14 @@ export default function SecurityTests({ token, currentUser, tickets }) {
         })
       });
 
-      const body = await res.json();
+      const body = await safeParseJson(res);
       setResults(prev => ({
         ...prev,
         xss: {
           status: res.status,
           ok: res.status === 201,
-          url: 'POST /api/tickets (treść ze znacznikami HTML/JS)',
-          response: body,
           renderedText: body.description,
-          explanation: 'Sukces testu: React JSX traktuje zawartość jako czysty ciąg tekstowy. Znaczniki <script> i <b> nie są interpretowane przez przeglądarkę, co uniemożliwia atak XSS.'
+          explanation: 'Sukces testu: React JSX traktuje zawartość jako czysty ciąg tekstowy. Znaczniki <script> i <b> nie są wykonywane przez przeglądarkę.'
         }
       }));
     } catch (err) {
@@ -142,7 +147,6 @@ export default function SecurityTests({ token, currentUser, tickets }) {
     setLoading(prev => ({ ...prev, rbac: true }));
     try {
       const targetTicket = tickets[0] || { id: 1 };
-      // Próba zmiany statusu na "resolved" (dostępne tylko dla nauczyciela)
       const res = await fetch(`/api/tickets/${targetTicket.id}/status`, {
         method: 'PATCH',
         headers: {
@@ -152,7 +156,7 @@ export default function SecurityTests({ token, currentUser, tickets }) {
         body: JSON.stringify({ status: 'resolved' })
       });
 
-      const body = await res.json();
+      const body = await safeParseJson(res);
       const isStudent = currentUser?.role === 'student';
       const expectedStatus = isStudent ? 403 : 200;
 
@@ -161,11 +165,10 @@ export default function SecurityTests({ token, currentUser, tickets }) {
         rbac: {
           status: res.status,
           ok: res.status === expectedStatus,
-          url: `PATCH /api/tickets/${targetTicket.id}/status -> "resolved"`,
           response: body,
           explanation: isStudent
             ? 'Sukces testu: Uczeń nie może zmienić statusu na "resolved" (403 Forbidden). Zabezpieczenie RBAC działa prawidłowo.'
-            : 'Zalogowano jako Administrator - zmiana statusu została zaakceptowana (200 OK).'
+            : 'Zalogowano jako Administrator – zmiana statusu została zaakceptowana (200 OK).'
         }
       }));
     } catch (err) {
@@ -175,6 +178,69 @@ export default function SecurityTests({ token, currentUser, tickets }) {
       }));
     } finally {
       setLoading(prev => ({ ...prev, rbac: false }));
+    }
+  };
+
+  // 5. Test Eskalacji Uprawnień przy Rejestracji
+  const runPrivEscTest = async () => {
+    setLoading(prev => ({ ...prev, privesc: true }));
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: `attacker_${Date.now()}`,
+          password: 'Password123!',
+          role: 'admin'
+        })
+      });
+
+      const body = await safeParseJson(res);
+      setResults(prev => ({
+        ...prev,
+        privesc: {
+          status: res.status,
+          ok: res.status === 403,
+          response: body,
+          explanation: res.status === 403
+            ? 'Sukces testu: Próba utworzenia konta administratora przez publiczną rejestrację została zablokowana (403 Forbidden).'
+            : `Nieoczekiwany status: ${res.status}`
+        }
+      }));
+    } catch (err) {
+      setResults(prev => ({
+        ...prev,
+        privesc: { status: 'Błąd sieci', ok: false, response: err.message }
+      }));
+    } finally {
+      setLoading(prev => ({ ...prev, privesc: false }));
+    }
+  };
+
+  // 6. Test Dostępu bez tokenu JWT
+  const runUnauthTest = async () => {
+    setLoading(prev => ({ ...prev, unauth: true }));
+    try {
+      const res = await fetch('/api/tickets', { method: 'GET' });
+      const body = await safeParseJson(res);
+      setResults(prev => ({
+        ...prev,
+        unauth: {
+          status: res.status,
+          ok: res.status === 401,
+          response: body,
+          explanation: res.status === 401
+            ? 'Sukces testu: Żądanie bez ważnego tokenu JWT zostało odrzucone (401 Unauthorized).'
+            : `Nieoczekiwany status: ${res.status}`
+        }
+      }));
+    } catch (err) {
+      setResults(prev => ({
+        ...prev,
+        unauth: { status: 'Błąd sieci', ok: false, response: err.message }
+      }));
+    } finally {
+      setLoading(prev => ({ ...prev, unauth: false }));
     }
   };
 
@@ -191,7 +257,7 @@ export default function SecurityTests({ token, currentUser, tickets }) {
               Panel Weryfikacji Bezpieczeństwa (Security Showcase)
             </h2>
             <p className="text-xs text-slate-500">
-              Interaktywne testy mechanizmów ochronnych zgodnie z wymaganiami projektowymi
+              Interaktywne testy mechanizmów ochronnych opisanych w SECURITY.md
             </p>
           </div>
         </div>
@@ -247,7 +313,7 @@ export default function SecurityTests({ token, currentUser, tickets }) {
             </button>
           </div>
           <p className="text-xs text-slate-600">
-            Wysłanie stanowiska nr 999 (limit to 1-32) oraz opisu o długości 2 znaków (min. 5).
+            Wysłanie nieistniejącej sali, stanowiska nr 999 (limit 1–32) oraz pustego opisu ze samych spacji.
           </p>
           {results.val && (
             <div className={`p-3.5 rounded-xl text-xs font-mono border ${
@@ -324,6 +390,70 @@ export default function SecurityTests({ token, currentUser, tickets }) {
             </div>
           )}
         </div>
+
+        {/* Test 5: Blokada eskalacji uprawnień przy rejestracji */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <UserX className="w-5 h-5 text-rose-600" />
+              <h3 className="text-sm font-bold text-slate-900">5. Blokada rejestracji admina</h3>
+            </div>
+            <button
+              onClick={runPrivEscTest}
+              disabled={loading.privesc}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
+            >
+              {loading.privesc ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+              Uruchom test eskalacji
+            </button>
+          </div>
+          <p className="text-xs text-slate-600">
+            Próba bezpośredniego wysłania <code>role: &quot;admin&quot;</code> na endpoint <code>POST /api/auth/register</code>.
+          </p>
+          {results.privesc && (
+            <div className={`p-3.5 rounded-xl text-xs font-mono border ${
+              results.privesc.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}>
+              <div className="font-bold mb-1">Status HTTP: {results.privesc.status}</div>
+              <div className="text-[11px] mb-2">{results.privesc.explanation}</div>
+              <pre className="bg-white/80 p-2 rounded text-[10px] overflow-x-auto">
+                {JSON.stringify(results.privesc.response, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
+
+        {/* Test 6: Blokada dostępu bez tokenu */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-amber-600" />
+              <h3 className="text-sm font-bold text-slate-900">6. Ochrona zasobów bez JWT</h3>
+            </div>
+            <button
+              onClick={runUnauthTest}
+              disabled={loading.unauth}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
+            >
+              {loading.unauth ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+              Testuj bez tokenu
+            </button>
+          </div>
+          <p className="text-xs text-slate-600">
+            Wysłanie zapytania <code>GET /api/tickets</code> bez nagłówka <code>Authorization</code>.
+          </p>
+          {results.unauth && (
+            <div className={`p-3.5 rounded-xl text-xs font-mono border ${
+              results.unauth.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}>
+              <div className="font-bold mb-1">Status HTTP: {results.unauth.status}</div>
+              <div className="text-[11px] mb-2">{results.unauth.explanation}</div>
+              <pre className="bg-white/80 p-2 rounded text-[10px] overflow-x-auto">
+                {JSON.stringify(results.unauth.response, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Sekcja Bazy Danych i haszowania */}
@@ -331,21 +461,13 @@ export default function SecurityTests({ token, currentUser, tickets }) {
         <div className="flex items-center gap-2">
           <Database className="w-5 h-5 text-slate-700" />
           <h3 className="text-sm font-bold text-slate-900">
-            5. Haszowanie haseł w bazie danych (bcrypt + salt)
+            7. Haszowanie haseł w bazie danych (bcrypt + 12 rund soli) oraz zapytania parametryzowane ORM
           </h3>
         </div>
         <p className="text-xs text-slate-600 leading-relaxed">
-          Wszystkie hasła są haszowane algorytmem <strong>bcrypt</strong> z unikalną solą przed zapisem w tabeli <code>users</code>. 
-          W bazie danych nie występuje ani jedno hasło w postaci jawnego tekstu (plain text).
+          Wszystkie hasła są haszowane algorytmem <strong>bcrypt</strong> z unikalną solą przed zapisem w tabeli <code>users</code>,
+          a zapytania SQL są w 100% parametryzowane przez SQLAlchemy ORM (ochrona przed SQL Injection).
         </p>
-        <div className="p-3 bg-slate-900 text-slate-200 rounded-xl text-xs font-mono overflow-x-auto">
-          <code>
-            {`SELECT id, username, hashed_password, role FROM users;\n`}
-            {`1 | uczen1     | $2b$12$94bTHsoDiWmrS/5vcFTIeu89DnQTd5.Xtw4X92St7lFu05/AWl59G | student\n`}
-            {`2 | uczen2     | $2b$12$5QmXArQ5hVcs6rxblbQvI.Kr4Her30pBmFVSsGhtLv5mBBRyjfAWq | student\n`}
-            {`3 | nauczyciel | $2b$12$nUdAXBEOEsAXg8epPZL5keMrVZYjj.4qxxoEl.41Ix9M4Rc3/p/Ki | admin`}
-          </code>
-        </div>
       </div>
     </div>
   );

@@ -73,13 +73,18 @@ export default function TicketForm({ token, onTicketCreated }) {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
 
       if (!res.ok) {
-        if (data.detail && Array.isArray(data.detail)) {
+        if (data?.detail && Array.isArray(data.detail)) {
           const msg = data.detail.map(d => `${d.loc.join('.')}: ${d.msg}`).join(', ');
           throw new Error(`Błąd walidacji serwera (Pydantic): ${msg}`);
-        } else if (typeof data.detail === 'string') {
+        } else if (typeof data?.detail === 'string') {
           throw new Error(data.detail);
         } else {
           throw new Error(`Błąd serwera: kod ${res.status}`);

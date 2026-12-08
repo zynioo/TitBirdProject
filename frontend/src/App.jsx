@@ -11,12 +11,22 @@ import {
   CheckCheck,
   RefreshCw,
   PlusCircle,
-  Filter
+  Filter,
+  AlertTriangle
 } from 'lucide-react';
 
 const ROOMS = ['Sala 101', 'Sala 102', 'Sala 204', 'Sala 205', 'Sala 308'];
 
+async function safeJson(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
+  const [currentPath, setCurrentPath] = useState(() => window.location.pathname || '/');
   const [token, setToken] = useState(() => localStorage.getItem('titbird_token') || null);
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -40,6 +50,15 @@ export default function App() {
     }, 4500);
   };
 
+  const clearSession = () => {
+    localStorage.removeItem('titbird_token');
+    localStorage.removeItem('titbird_user');
+    setToken(null);
+    setCurrentUser(null);
+    setTickets([]);
+    setActiveTab('all');
+  };
+
   const fetchTickets = async () => {
     if (!token) return;
     setLoading(true);
@@ -51,8 +70,8 @@ export default function App() {
       });
 
       if (res.status === 401) {
-        handleLogout();
-        showToast('error', 'Sesja wygasła. Zaloguj się ponownie.');
+        clearSession();
+        showToast('error', 'Sesja wygasła lub została zakończona. Zaloguj się ponownie.');
         return;
       }
 
@@ -63,18 +82,17 @@ export default function App() {
       const data = await res.json();
       setTickets(data);
     } catch (err) {
-      console.error(err);
-      showToast('error', 'Nie udało się pobrać listy zgłoszeń.');
+      showToast('error', err.message || 'Nie udało się pobrać listy zgłoszeń.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (token) {
+    if (token && currentPath === '/') {
       fetchTickets();
     }
-  }, [token]);
+  }, [token, currentPath]);
 
   const handleLoginSuccess = (user, accessToken) => {
     setCurrentUser(user);
@@ -83,13 +101,19 @@ export default function App() {
     showToast('success', `Zalogowano pomyślnie jako ${user.username}!`);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('titbird_token');
-    localStorage.removeItem('titbird_user');
-    setToken(null);
-    setCurrentUser(null);
-    setTickets([]);
-    setActiveTab('all');
+  const handleLogout = async () => {
+    const activeToken = token;
+    clearSession();
+    if (activeToken) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${activeToken}` }
+        });
+      } catch {
+        // Sesja lokalna została już wyczyszczona
+      }
+    }
     showToast('success', 'Pomyślnie wylogowano z systemu.');
   };
 
@@ -107,16 +131,19 @@ export default function App() {
         body: JSON.stringify(body)
       });
 
-      const data = await res.json();
-
+      const data = await safeJson(res);
+      if (res.status === 401) {
+        clearSession();
+        showToast('error', 'Sesja wygasła. Zaloguj się ponownie.');
+        return;
+      }
       if (!res.ok) {
-        throw new Error(data.detail || `Błąd aktualizacji: kod ${res.status}`);
+        throw new Error(data?.detail || `Błąd aktualizacji: kod ${res.status}`);
       }
 
       showToast('success', `Status zgłoszenia #${ticketId} został zaktualizowany na '${newStatus}'.`);
       setTickets(prev => prev.map(t => t.id === ticketId ? data : t));
     } catch (err) {
-      console.error(err);
       showToast('error', err.message || 'Nie udało się zaktualizować statusu.');
     }
   };
@@ -130,16 +157,19 @@ export default function App() {
         }
       });
 
-      const data = await res.json();
-
+      const data = await safeJson(res);
+      if (res.status === 401) {
+        clearSession();
+        showToast('error', 'Sesja wygasła. Zaloguj się ponownie.');
+        return;
+      }
       if (!res.ok) {
-        throw new Error(data.detail || `Błąd zamykania zgłoszenia: kod ${res.status}`);
+        throw new Error(data?.detail || `Błąd zamykania zgłoszenia: kod ${res.status}`);
       }
 
       showToast('success', `Zgłoszenie #${ticketId} zostało pomyślnie zamknięte.`);
       setTickets(prev => prev.map(t => t.id === ticketId ? data : t));
     } catch (err) {
-      console.error(err);
       showToast('error', err.message || 'Nie udało się zamknąć zgłoszenia.');
     }
   };
@@ -155,13 +185,17 @@ export default function App() {
         body: JSON.stringify({ content })
       });
 
-      const data = await res.json();
+      const data = await safeJson(res);
+      if (res.status === 401) {
+        clearSession();
+        return { ok: false, error: 'Sesja wygasła. Zaloguj się ponownie.' };
+      }
 
       if (!res.ok) {
         let errorMsg = `Błąd dodawania komentarza: kod ${res.status}`;
-        if (typeof data.detail === 'string') {
+        if (typeof data?.detail === 'string') {
           errorMsg = data.detail;
-        } else if (Array.isArray(data.detail)) {
+        } else if (Array.isArray(data?.detail)) {
           errorMsg = data.detail.map(d => d.msg).join(', ');
         }
         showToast('error', errorMsg);
@@ -193,16 +227,19 @@ export default function App() {
         }
       });
 
-      const data = await res.json();
-
+      const data = await safeJson(res);
+      if (res.status === 401) {
+        clearSession();
+        showToast('error', 'Sesja wygasła. Zaloguj się ponownie.');
+        return;
+      }
       if (!res.ok) {
-        throw new Error(data.detail || `Błąd usuwania: kod ${res.status}`);
+        throw new Error(data?.detail || `Błąd usuwania: kod ${res.status}`);
       }
 
       showToast('success', `Zgłoszenie #${ticketId} zostało usunięte.`);
       setTickets(prev => prev.filter(t => t.id !== ticketId));
     } catch (err) {
-      console.error(err);
       showToast('error', err.message || 'Nie udało się usunąć zgłoszenia.');
     }
   };
@@ -213,13 +250,40 @@ export default function App() {
     showToast('success', `Zgłoszenie #${newTicket.id} w ${newTicket.room} zostało utworzone!`);
   };
 
+  // Obsługa nieprawidłowych adresów URL (404)
+  if (currentPath !== '/') {
+    return (
+      <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-lg p-8 space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
+            <AlertTriangle className="w-7 h-7" />
+          </div>
+          <h1 className="text-2xl font-extrabold text-slate-900">404 – Nie znaleziono strony</h1>
+          <p className="text-sm text-slate-600">
+            Podany adres nie istnieje w aplikacji TitBird. Wróć na stronę główną systemu.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.history.pushState({}, '', '/');
+              setCurrentPath('/');
+            }}
+            className="inline-flex items-center justify-center px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+          >
+            Powrót do strony głównej
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Jeśli użytkownik nie jest zalogowany -> Ekran Logowania i Rejestracji (Blokada niezalogowanych)
   if (!token || !currentUser) {
     return (
       <div className="min-h-screen bg-slate-100 flex flex-col justify-between">
         <AuthView onLoginSuccess={handleLoginSuccess} />
         <footer className="py-4 text-center text-xs text-slate-500">
-          TitBird &bull; Projekt z przedmiotu Technologie Webowe &bull; Zabezpieczenia: bcrypt, JWT, IDOR, RBAC, Pydantic v2
+          TitBird &bull; Projekt z przedmiotu Technologie Webowe &bull; Zabezpieczenia: bcrypt, JWT, Rate Limiting, IDOR, RBAC, Pydantic v2
         </footer>
       </div>
     );

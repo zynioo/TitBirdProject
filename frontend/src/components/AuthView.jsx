@@ -1,15 +1,28 @@
 import React, { useState } from 'react';
-import { 
-  LogIn, 
-  UserPlus, 
-  ShieldCheck, 
-  Lock, 
-  User, 
-  AlertCircle, 
-  CheckCircle2, 
-  Sparkles,
-  ShieldAlert
+import {
+  LogIn,
+  UserPlus,
+  ShieldCheck,
+  Lock,
+  User,
+  AlertCircle,
+  CheckCircle2
 } from 'lucide-react';
+
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{3,30}$/;
+
+async function parseErrorDetail(res, fallbackMsg) {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === 'string') return data.detail;
+    if (Array.isArray(data?.detail)) {
+      return data.detail.map((d) => d.msg).join(' ');
+    }
+    return fallbackMsg;
+  } catch {
+    return fallbackMsg;
+  }
+}
 
 export default function AuthView({ onLoginSuccess }) {
   const [tab, setTab] = useState('login'); // 'login' | 'register'
@@ -18,11 +31,10 @@ export default function AuthView({ onLoginSuccess }) {
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
-  // Pola rejestracji
+  // Pola rejestracji (publiczna rejestracja tworzy wyłącznie konta uczniów)
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regPasswordConfirm, setRegPasswordConfirm] = useState('');
-  const [regRole, setRegRole] = useState('student');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -37,7 +49,6 @@ export default function AuthView({ onLoginSuccess }) {
     const u = customUser !== null ? customUser : loginUsername.trim();
     const p = customPass !== null ? customPass : loginPassword;
 
-    // Walidacja po stronie klienta
     if (!u || !p) {
       setError('Proszę podać nazwę użytkownika oraz hasło.');
       setLoading(false);
@@ -51,12 +62,12 @@ export default function AuthView({ onLoginSuccess }) {
         body: JSON.stringify({ username: u, password: p }),
       });
 
-      const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || `Błąd logowania: kod ${res.status}`);
+        const msg = await parseErrorDetail(res, `Błąd logowania (kod ${res.status}).`);
+        throw new Error(msg);
       }
 
-      // Zapis w localStorage
+      const data = await res.json();
       localStorage.setItem('titbird_token', data.access_token);
       localStorage.setItem('titbird_user', JSON.stringify(data.user));
 
@@ -65,7 +76,6 @@ export default function AuthView({ onLoginSuccess }) {
         onLoginSuccess(data.user, data.access_token);
       }, 300);
     } catch (err) {
-      console.error(err);
       setError(err.message || 'Wystąpił błąd podczas logowania.');
     } finally {
       setLoading(false);
@@ -82,14 +92,14 @@ export default function AuthView({ onLoginSuccess }) {
     const p = regPassword;
     const pc = regPasswordConfirm;
 
-    // Walidacja po stronie frontendu
-    if (u.length < 3) {
-      setError('Nazwa użytkownika musi mieć co najmniej 3 znaki.');
+    // Walidacja po stronie klienta (spójna z Pydantic na backendzie)
+    if (!USERNAME_PATTERN.test(u)) {
+      setError('Login musi mieć 3–30 znaków i składać się wyłącznie z liter, cyfr oraz znaków: _ . -');
       setLoading(false);
       return;
     }
-    if (p.length < 6) {
-      setError('Hasło musi mieć co najmniej 6 znaków.');
+    if (p.length < 8 || !/[A-Za-z]/.test(p) || !/\d/.test(p)) {
+      setError('Hasło musi mieć co najmniej 8 znaków oraz zawierać co najmniej jedną literę i jedną cyfrę.');
       setLoading(false);
       return;
     }
@@ -106,16 +116,16 @@ export default function AuthView({ onLoginSuccess }) {
         body: JSON.stringify({
           username: u,
           password: p,
-          role: regRole,
         }),
       });
 
-      const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || `Błąd rejestracji: kod ${res.status}`);
+        const msg = await parseErrorDetail(res, `Błąd rejestracji (kod ${res.status}).`);
+        throw new Error(msg);
       }
 
-      setSuccess(`Konto '${data.user.username}' zostało zarejestrowane! Logowanie...`);
+      const data = await res.json();
+      setSuccess(`Konto ucznia '${data.user.username}' zostało zarejestrowane! Logowanie...`);
       localStorage.setItem('titbird_token', data.access_token);
       localStorage.setItem('titbird_user', JSON.stringify(data.user));
 
@@ -123,7 +133,6 @@ export default function AuthView({ onLoginSuccess }) {
         onLoginSuccess(data.user, data.access_token);
       }, 500);
     } catch (err) {
-      console.error(err);
       setError(err.message || 'Wystąpił błąd podczas rejestracji.');
     } finally {
       setLoading(false);
@@ -146,7 +155,7 @@ export default function AuthView({ onLoginSuccess }) {
           </p>
           <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <ShieldCheck className="w-3.5 h-3.5" />
-            Bezpieczne haszowanie bcrypt & autoryzacja JWT
+            bcrypt &bull; JWT &bull; Rate Limiting &bull; RBAC/IDOR
           </div>
         </div>
 
@@ -213,6 +222,7 @@ export default function AuthView({ onLoginSuccess }) {
                     onChange={(e) => setLoginUsername(e.target.value)}
                     placeholder="np. uczen1 lub nauczyciel"
                     required
+                    maxLength={50}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
                   />
                 </div>
@@ -230,6 +240,7 @@ export default function AuthView({ onLoginSuccess }) {
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••"
                     required
+                    maxLength={100}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
                   />
                 </div>
@@ -247,7 +258,7 @@ export default function AuthView({ onLoginSuccess }) {
               {/* Szybkie logowanie testowe do prezentacji */}
               <div className="pt-4 border-t border-slate-100">
                 <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 text-center">
-                  Szybkie konta demonstracyjne
+                  Konta testowe (środowisko demonstracyjne)
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -274,9 +285,13 @@ export default function AuthView({ onLoginSuccess }) {
           {/* Formularz REJESTRACJI */}
           {tab === 'register' && (
             <form onSubmit={handleRegister} className="space-y-4">
+              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-800">
+                Publiczna rejestracja tworzy wyłącznie konto <strong>Ucznia</strong>. Konta Opiekunów są nadawane wyłącznie przez administratora systemu.
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Login (min. 3 znaki)
+                  Login (3–30 znaków, litery/cyfry/_ . -)
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -295,21 +310,7 @@ export default function AuthView({ onLoginSuccess }) {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Rola w systemie
-                </label>
-                <select
-                  value={regRole}
-                  onChange={(e) => setRegRole(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
-                >
-                  <option value="student">Uczeń (zgłaszanie usterek)</option>
-                  <option value="admin">Opiekun pracowni (Administrator)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Hasło (min. 6 znaków)
+                  Hasło (min. 8 znaków, litera i cyfra)
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -318,7 +319,8 @@ export default function AuthView({ onLoginSuccess }) {
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="••••••••"
-                    minLength={6}
+                    minLength={8}
+                    maxLength={100}
                     required
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
                   />
@@ -336,7 +338,8 @@ export default function AuthView({ onLoginSuccess }) {
                     value={regPasswordConfirm}
                     onChange={(e) => setRegPasswordConfirm(e.target.value)}
                     placeholder="••••••••"
-                    minLength={6}
+                    minLength={8}
+                    maxLength={100}
                     required
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
                   />
@@ -344,7 +347,7 @@ export default function AuthView({ onLoginSuccess }) {
               </div>
 
               <p className="text-[11px] text-slate-500 leading-tight">
-                🔒 Hasło zostanie zahaszowane algorytmem bcrypt przed zapisem w bazie.
+                🔒 Hasło zostanie zahaszowane algorytmem bcrypt (12 rund soli) przed zapisem w bazie.
               </p>
 
               <button
@@ -353,7 +356,7 @@ export default function AuthView({ onLoginSuccess }) {
                 className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 px-4 rounded-xl shadow-md transition active:scale-98 disabled:opacity-50 text-sm"
               >
                 <UserPlus className="w-4 h-4" />
-                {loading ? 'Tworzenie konta...' : 'Zarejestruj się'}
+                {loading ? 'Tworzenie konta...' : 'Zarejestruj się jako uczeń'}
               </button>
             </form>
           )}
