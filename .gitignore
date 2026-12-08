@@ -40,7 +40,9 @@ pnpm-debug.log*
 *.swo
 *~
 
-# Systemowe
+# Systemowe i logi
 .DS_Store
 Thumbs.db
 desktop.ini
+logs/
+*.log

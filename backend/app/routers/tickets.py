@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -12,10 +12,15 @@ from app.schemas import (
     CommentResponse,
 )
 from app.auth import get_current_user
+from app.security_logger import log_security_event
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
 CLOSED_STATUSES = {"closed", "cancelled"}
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def serialize_comment(comment: Comment) -> CommentResponse:
@@ -58,13 +63,13 @@ def create_ticket(
     """
     Tworzy nowe zgłoszenie usterki powiązane z zalogowanym użytkownikiem.
     Wymaga zalogowania (JWT).
-    Waliduje numer stanowiska (1-32) oraz ograniczenia znakowe opisu.
+    Waliduje salę, numer stanowiska (1-32), kategorię oraz opis.
     """
     new_ticket = Ticket(
-        room=ticket_data.room.strip(),
+        room=ticket_data.room,
         workstation_number=ticket_data.workstation_number,
-        category=ticket_data.category.strip(),
-        description=ticket_data.description.strip(),
+        category=ticket_data.category,
+        description=ticket_data.description,
         status="new",
         priority="normal",
         owner_id=current_user.id
@@ -77,7 +82,7 @@ def create_ticket(
 
 @router.get("", response_model=List[TicketResponse])
 def get_tickets(
-    room: Optional[str] = Query(None, description="Filtruj według sali"),
+    room: Optional[str] = Query(None, max_length=20, description="Filtruj według sali"),
     mine: bool = Query(False, description="Zwróć tylko moje zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -94,7 +99,7 @@ def get_tickets(
     if mine:
         query = query.filter(Ticket.owner_id == current_user.id)
     if room and room != "ALL":
-        query = query.filter(Ticket.room == room)
+        query = query.filter(Ticket.room == room.strip())
 
     tickets = query.order_by(Ticket.created_at.desc()).all()
     return [serialize_ticket(t) for t in tickets]
@@ -102,8 +107,9 @@ def get_tickets(
 
 @router.patch("/{ticket_id}/status", response_model=TicketResponse)
 def update_ticket_status(
-    ticket_id: int,
     update_data: TicketStatusUpdate,
+    request: Request,
+    ticket_id: int = Path(..., ge=1, description="Identyfikator zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -123,11 +129,25 @@ def update_ticket_status(
     # Sprawdzenie uprawnień (IDOR + RBAC)
     if current_user.role != "admin":
         if ticket.owner_id != current_user.id:
+            log_security_event(
+                "IDOR_BLOCKED_STATUS",
+                client_ip=_client_ip(request),
+                username=current_user.username,
+                detail=f"target_ticket_id={ticket_id}",
+                level="WARNING",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Brak uprawnień: Nie możesz modyfikować zgłoszenia innego użytkownika (zabezpieczenie IDOR)."
             )
         if update_data.status != "cancelled":
+            log_security_event(
+                "RBAC_BLOCKED_STATUS",
+                client_ip=_client_ip(request),
+                username=current_user.username,
+                detail=f"target_ticket_id={ticket_id} requested_status={update_data.status}",
+                level="WARNING",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Uczeń ma uprawnienia wyłącznie do anulowania własnego zgłoszenia."
@@ -155,7 +175,8 @@ def update_ticket_status(
 
 @router.patch("/{ticket_id}/close", response_model=TicketResponse)
 def close_ticket(
-    ticket_id: int,
+    request: Request,
+    ticket_id: int = Path(..., ge=1, description="Identyfikator zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -173,6 +194,13 @@ def close_ticket(
         )
 
     if current_user.role != "admin" and ticket.owner_id != current_user.id:
+        log_security_event(
+            "IDOR_BLOCKED_CLOSE",
+            client_ip=_client_ip(request),
+            username=current_user.username,
+            detail=f"target_ticket_id={ticket_id}",
+            level="WARNING",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Brak uprawnień: Nie możesz zamknąć cudzego zgłoszenia (zabezpieczenie IDOR)."
@@ -194,7 +222,7 @@ def close_ticket(
 
 @router.get("/{ticket_id}/comments", response_model=List[CommentResponse])
 def get_ticket_comments(
-    ticket_id: int,
+    ticket_id: int = Path(..., ge=1, description="Identyfikator zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -218,8 +246,9 @@ def get_ticket_comments(
 
 @router.post("/{ticket_id}/comments", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 def add_ticket_comment(
-    ticket_id: int,
     comment_data: CommentCreate,
+    request: Request,
+    ticket_id: int = Path(..., ge=1, description="Identyfikator zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -237,6 +266,13 @@ def add_ticket_comment(
 
     # Sprawdzenie uprawnień przed zapisem
     if current_user.role != "admin" and ticket.owner_id != current_user.id:
+        log_security_event(
+            "IDOR_BLOCKED_COMMENT",
+            client_ip=_client_ip(request),
+            username=current_user.username,
+            detail=f"target_ticket_id={ticket_id}",
+            level="WARNING",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Brak uprawnień: Możesz komentować wyłącznie własne zgłoszenia (zabezpieczenie IDOR)."
@@ -262,7 +298,8 @@ def add_ticket_comment(
 
 @router.delete("/{ticket_id}", status_code=status.HTTP_200_OK)
 def delete_ticket(
-    ticket_id: int,
+    request: Request,
+    ticket_id: int = Path(..., ge=1, description="Identyfikator zgłoszenia"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -278,6 +315,13 @@ def delete_ticket(
         )
 
     if current_user.role != "admin" and ticket.owner_id != current_user.id:
+        log_security_event(
+            "IDOR_BLOCKED_DELETE",
+            client_ip=_client_ip(request),
+            username=current_user.username,
+            detail=f"target_ticket_id={ticket_id}",
+            level="WARNING",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Brak uprawnień: Nie możesz usunąć cudzego zgłoszenia (zabezpieczenie IDOR)."
